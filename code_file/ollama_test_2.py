@@ -63,6 +63,7 @@ class ChatBot:
         )
 
         self.client = genai.Client(api_key=ChatBot.API_KEY)
+        self.df_by_id = self.df.set_index('show_id', drop=False)
 
     def call_gemini(self, user_input): # gemini api 호출로 사용자 입력 문자열에서 알맞은 키워드 추출 및 분류.
         prompt = (
@@ -138,13 +139,9 @@ class ChatBot:
 
         filter_results = df_c.to_dict(orient="records")
 
-        with open(ChatBot.PD_PATH, mode="w", encoding="utf-8") as f:
-            json.dump(filter_results, f, indent=4, ensure_ascii=False)
-
-        #print(filter_results)
         return filter_results
 
-    def input_embed(self, user_input):
+    def input_embed(self, user_input): # 사용자 입력 벡터화.
         result = ollama.embed(model=ChatBot.MODEL, input=user_input)
         input_array = np.array(result["embeddings"][0], dtype=np.float32)
         input_norm = input_array / np.linalg.norm(input_array)
@@ -165,6 +162,7 @@ class ChatBot:
             print("저장된 정규화 데이터가 존재합니다.")
             if len(saved) == len(self.df_desc) and np.allclose(np.linalg.norm(saved, axis=1, keepdims=True), 1) == True:
                 print("데이터 무결성 테스트 통과.")
+                return
             else:
                 retry = input("데이터 정규화 과정에 오류가 있거나 생성파일이 존재하지 않습니다. 정규화를 다시 시도 하시겠습니까?(y/n) : ")
                 if retry == "y":
@@ -210,27 +208,29 @@ class ChatBot:
         return to_dict
 
     def filter_embed(self, filter_results, to_dict): # 필터결과와 줄거리 정규화 데이터의 교집합 데이터 추출.
-        '''compare_results = []
-        for i in range(len(filter_results)):
-            for j in to_dict.keys():
-                if filter_results[i]['show_id'] == j:
-                    compare_results.append((j, to_dict[j]))
-
-        #print(compare_results)
-        top_n = sorted(compare_results, key=lambda x: x[1], reverse=True)[:10]
-        top_df = [self.df.iloc[i] for i in range(len(top_n)) if top_n[i][0] in self.df['show_id']]
-        print(top_df)'''
-
         #1단계: filter_results에서 작품(딕셔너리)을 하나씩 꺼낸다
         #2단계: 그 작품의 show_id로 to_dict에서 유사도를 찾는다
         #3단계: 그 유사도를 작품 딕셔너리에 'score' 같은 새 키로 추가한다
         #4단계: 모든 작품에 점수가 붙으면, 'score' 기준으로 높은 순 정렬한다
         #5단계: 앞에서 10개를 자른다
+        top_10 = []
+        if filter_results:
+            for s in filter_results:
+                s['score'] = to_dict[s['show_id']]
 
-        for s in filter_results:
-            s['score'] = to_dict[s['show_id']]
+            #with open(ChatBot.PD_PATH, mode="w", encoding="utf-8") as f:
+            #    json.dump(filter_results, f, indent=4, ensure_ascii=False)
 
-        print(filter_results)
+            top_10 = sorted(filter_results, key=lambda x: x['score'], reverse=True)[:10]
+        else:
+            top_vec = sorted(to_dict.items(), key=lambda x: x[1], reverse=True)[:10]
+            for sid, score in top_vec:
+                row = self.df_by_id.loc[sid].to_dict()
+                row['score'] = score
+                top_10.append(row)
+
+        print(top_10)
+
     def answer_with_ai(self, top_n):
         prompt = (
             f"""
