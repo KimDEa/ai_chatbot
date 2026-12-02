@@ -71,50 +71,44 @@ class ChatBot:
 # 사용자 입력을 gemini api로 알맞은 키워드로 분류
     def call_gemini(self, user_input):
         propmt = (
-            f'''너의 역활은 넷플릭스 데이터를 이용해 사용자가 입력을 하면 입력 문자열로 넷플릭스 카테고리에 맞는 키워드를 넣어주는 역활이야
+            f'''너의 역활은 넷플릭스 데이터를 이용해 사용자가 입력을 하면 {user_input}으로 넷플릭스 카테고리에 맞는 키워드를 넣어주는 역활이야
             장르부분은 분류할게 있다면 {self.genres}형식으로 바꿔서 넣어줘.'''
         )
 
-        try:
-            response = self.client.models.generate_content(
-                model='gemini-3.5-flash-lite',
-                contents=propmt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0,
-                    response_schema=SearchQuery,
-                )
-            )
-        except Exception as e:
-            print("error:", e)
-            print("60초후 다시 시도합니다...")
-            time.sleep(61)
-
-            for t in range(3):
-                try:
-                    response = self.client.models.generate_content(
-                        model='gemini-3.5-flash-lite',
-                        contents=propmt,
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            temperature=0,
-                            response_schema=SearchQuery,
-                        )
+        for t in range(3):
+            try:
+                response = self.client.models.generate_content(
+                    model='gemini-3.5-flash-lite',
+                    contents=propmt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=SearchQuery,
                     )
-
-                    print("요청 성공")
-                    api_results = json.loads(response.text)
+                )
+            
+            except Exception as e:
+                if t == 2:
+                    api_results = {
+                        "type": None,
+                        "title": None,
+                        "director": None,
+                        "cast": None,
+                        "country": None,
+                        "release_year": None,
+                        "listed_in": None
+                    }
+                    print("3번의 요청실패로 api_results를 None값으로 반환합니다.")
                     return api_results
-                
-                except Exception as e:
+                else:
                     print("error:", e)
                     print(f"60초후 다시 시도합니다... {t+1}/3")
                     time.sleep(61)
                     continue
-        else:
-            print("요청 성공")
-            api_results = json.loads(response.text)
-            return api_results
+
+            else:
+                print("요청 성공")
+                api_results = json.loads(response.text)
+                return api_results
 
 # pandas 정규표현식으로 필터 검색(결과 json으로 저장)
 
@@ -126,25 +120,25 @@ class ChatBot:
             df_copy = df_copy[df_copy['type'].str.contains(t, case=False, na=False)]
         if api_results['title']:
             t = api_results['title']
-            df_copy = df_copy['title'].str.contains(t, case=False, na=False)
+            df_copy = df_copy[df_copy['title'].str.contains(t, case=False, na=False)]
         if api_results['director']:
             d = "|".join(api_results['director'])
-            df_copy = df_copy['director'].isin(d, case=False, na=False)
+            df_copy = df_copy[df_copy['director'].str.contains(d, case=False, na=False)]
         if api_results['cast']:
             c = "|".join(api_results['cast'])
-            df_copy = df_copy['cast'].isin(c, case=False, na=False)
+            df_copy = df_copy[df_copy['cast'].str.contains(c, case=False, na=False)]
         if api_results['country']:
             c = api_results['country']
-            df_copy = df_copy['country'].str.contains(c, case=False, na=False)
+            df_copy = df_copy[df_copy['country'].str.contains(c, case=False, na=False)]
         if api_results['release_year']:
             r = api_results['release_year']
             if len(api_results['release_year']) == 1:
-                df_copy = df_copy['release_year'].isin(r)
+                df_copy = df_copy[df_copy['release_year'].isin(r)]
             elif len(api_results['release_year']) == 2:
-                df_copy = df_copy['release_year'].between(r[1], r[0])
+                df_copy = df_copy[df_copy['release_year'].between(r[0], r[1])]
         if api_results['listed_in']:
-            l = api_results['listed_in']
-            df_copy = df_copy['listed_in'].str.contains(l, case=False, na=False)
+            l = "|".join(api_results['listed_in'])
+            df_copy = df_copy[df_copy['listed_in'].str.contains(l, case=False, na=False)]
 
         filter_results = df_copy.to_dict(orient="records")
 
@@ -159,7 +153,7 @@ class ChatBot:
         input_array = np.array(result['embeddings'][0], dtype=np.float32)
         input_norm = input_array / np.linalg.norm(input_array)
 
-        if np.allclose(input_norm, 1) == True:
+        if np.allclose(np.linalg.norm(input_norm), 1):
             return input_norm
         else:
             print("사용자 입력 벡터화가 실패했습니다. 다시 시도해 주세요.")
@@ -189,10 +183,10 @@ class ChatBot:
         if os.path.exists(ChatBot.DESC_NPY_PATH):
             saved = np.load(ChatBot.DESC_NPY_PATH)
             desc_array = np.array(saved, dtype=np.float32)
+            desc_norm = desc_array / np.linalg.norm(desc_array, axis=1, keepdims=True)
 
-            if np.allclose(np.linalg.norm(desc_array, axis=1, keepdims=True), 1) == True:
+            if np.allclose(np.linalg.norm(desc_norm, axis=1), 1):
                 print("벡터화 완료.")
-                desc_norm = desc_array / np.linalg.norm(desc_array, axis=1, keepdims=True)
                 return desc_norm
             else:
                 print("벡터화 적합성 Fail. 임베딩을 다시 시도합니다.")
@@ -203,20 +197,44 @@ class ChatBot:
             time.sleep(2)
             return self.desc_save_npy()
 
-# 사용자 입력과 전체 줄거리 비교후 코사인 유사도값에 show_id 붙여서 딕셔너리로 만들기
-    def compare_norms(self, input_norm, desc_norm):
-        compare_data = input_norm @ desc_norm
+# 사용자 입력 과 줄거리 코사인유사도 비교후 필터검색 결과에 붙여서 필터검색에서 코사인유사도 높은순으로 정렬. 필터 검색 결과가 없으면 벡터 검색의 상위 코사인 유사도로 추출
+    def compare_norms(self, input_norm, desc_norm, filter_results):
+        compare_data = desc_norm @ input_norm
 
         to_dict = {}
         for sid, score in zip(self.ids, compare_data):
             to_dict[sid] = float(score)
 
-        print(to_dict)
+        if filter_results:
+            for a in filter_results:
+                a['score'] = to_dict[a['show_id']]
 
-# 필터 검색 결과가 있으면 show_id로 비교해서 코사인 유사도값 붙여주기
-# 필터 검색 결과에서 코사인 유사도로 상위 N개 추출
-# 필터 검색 결과가 없으면 줄거리 코사인 유사도 상위 N개 추출
-# gemini api로 하이브리드 검색 결과 출력하기
+            search_results = sorted(filter_results, key=lambda x: x['score'] , reverse=True)[:10]
+
+            with open(self.PD_PATH, mode="w", encoding="utf-8") as f:
+                json.dump(search_results, f, indent=4, ensure_ascii=False)
+
+        else:
+            top_n = sorted(to_dict, key=lambda x: to_dict[x], reverse=True)[:10]
+            search_results = [self.df[self.df['show_id'] == top_n[i]] for i in range(len(top_n))]
+            search_results = pd.concat(search_results)
+            search_results = search_results.to_dict(orient="records")
+
+
+
+        return search_results
+
+# Gemini api로 하이브리드 검색 결과를 사용자에게 출력
+    def answer_gemini(self, search_results):
+        propmt = (
+            f"{search_results}의 데이터로 넷플릭스 스타일로 사용자에게 검색 결과를 5개정도만 출력을 해줘"
+        )
+
+        response = self.client.models.generate_content(
+            model='gemini-3.5-flash-lite',
+            contents=propmt,
+    )
+        print(response.text)
 
 if __name__ == "__main__":
     c = ChatBot()
@@ -229,4 +247,5 @@ if __name__ == "__main__":
             filter_results = c.filtering(api_results)
             input_norm = c.input_norm(user_input)
             desc_norm = c.vector_check()
-            c.compare_norms(input_norm, desc_norm)
+            search_results = c.compare_norms(input_norm, desc_norm, filter_results)
+            c.answer_gemini(search_results)
